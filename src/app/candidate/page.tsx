@@ -10,6 +10,13 @@ import { useAuth } from '../../context/AuthContext';
 interface ScheduledAttempt {
   id: string; // Invitation ID
   status: string;
+  attempt?: {
+    id: string;
+    status: string;
+    submittedAt?: string | null;
+    percentage?: number | null;
+    passed?: boolean | null;
+  } | null;
   assessment: {
     status: string;
     id: string;
@@ -35,6 +42,10 @@ function AssessmentCard({ a }: { a: ScheduledAttempt }) {
   const endTime = new Date(a.assessment.endTime);
   const isStarted = now >= startTime;
   const isEnded = now >= endTime;
+  const isCompleted =
+    a.attempt?.status === 'SUBMITTED' ||
+    a.attempt?.status === 'AUTO_SUBMITTED' ||
+    a.attempt?.status === 'TERMINATED';
 
   const timeDiff = startTime.getTime() - now.getTime();
   let countdownText = '';
@@ -53,8 +64,8 @@ function AssessmentCard({ a }: { a: ScheduledAttempt }) {
           <span className="inline-flex items-center rounded-full bg-brand-green-light px-2 py-0.5 text-2xs font-semibold text-brand-green">
             {a.assessment.assessmentType}
           </span>
-          <span className="text-2xs text-neutral-400 font-semibold">
-            Invited
+          <span className={`text-2xs font-semibold ${isCompleted ? 'text-emerald-600' : 'text-neutral-400'}`}>
+            {isCompleted ? 'Submitted' : 'Invited'}
           </span>
         </div>
         <h3 className="text-lg font-bold text-neutral-900">{a.assessment.title}</h3>
@@ -65,7 +76,7 @@ function AssessmentCard({ a }: { a: ScheduledAttempt }) {
           <span>•</span>
           <span>Start: {startTime.toLocaleDateString()} {startTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
         </div>
-        {!isStarted && (
+        {!isStarted && !isCompleted && (
           <div className="pt-2 text-sm font-bold" style={{ color: '#4a5d4e' }}>
             Starts in: {countdownText}
           </div>
@@ -75,7 +86,14 @@ function AssessmentCard({ a }: { a: ScheduledAttempt }) {
         </div>
       </div>
 
-      {isEnded ? (
+      {isCompleted ? (
+        <button
+          disabled
+          className="w-full sm:w-auto text-center rounded-lg bg-emerald-50 px-5 py-2.5 text-sm font-semibold text-emerald-700 cursor-not-allowed border border-emerald-200"
+        >
+          Completed
+        </button>
+      ) : isEnded ? (
         <button
           disabled
           className="w-full sm:w-auto text-center rounded-lg bg-neutral-100 px-5 py-2.5 text-sm font-semibold text-neutral-500 cursor-not-allowed border border-neutral-200"
