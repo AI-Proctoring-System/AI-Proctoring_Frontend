@@ -7,9 +7,12 @@ import { useToast } from '../../../context/ToastContext';
 
 interface LogEvent {
   id: string;
+  source?: string;
   eventType: string;
   description: string;
   severity: 'CRITICAL' | 'HIGH' | 'LOW';
+  confidence?: number | null;
+  evidenceUrl?: string | null;
   timestamp: string;
 }
 
@@ -18,10 +21,24 @@ interface CandidateLogsSummary {
   name: string;
   email: string;
   assessmentTitle: string;
+  attemptStatus?: string;
+  percentage?: number | null;
   overallRisk: 'CRITICAL' | 'HIGH' | 'LOW';
   tabSwitches: number;
   faceMatchStatus: 'CONFIRMED' | 'FAILED' | 'WARNING';
   roomScanStatus: 'CLEAN' | 'WARNING';
+  identityVerification?: {
+    status: string;
+    similarityScore?: number | null;
+    faceMatchConfidence?: number | null;
+    livenessPassed?: boolean | null;
+    extractedIdFaceUrl?: string | null;
+    liveFaceImageUrl?: string | null;
+  } | null;
+  riskScore?: {
+    rawScore: number;
+    totalEvents: number;
+  } | null;
   events: LogEvent[];
 }
 
@@ -173,9 +190,20 @@ export default function ProctoringLogsPage() {
                   </div>
 
                   {/* Assessment Info */}
-                  <div className="mt-4 bg-neutral-50/50 rounded-xl p-3 border border-neutral-100">
-                    <span className="block text-3xs font-bold text-neutral-400 uppercase">Assessment</span>
-                    <span className="text-xs font-bold text-neutral-800 leading-tight block mt-0.5 truncate">{c.assessmentTitle}</span>
+                  <div className="mt-4 bg-neutral-50/50 rounded-xl p-3 border border-neutral-100 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="block text-3xs font-bold text-neutral-400 uppercase">Assessment</span>
+                      <span className="text-xs font-bold text-neutral-800 leading-tight block mt-0.5 truncate">{c.assessmentTitle}</span>
+                    </div>
+                    {c.attemptStatus && (
+                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold border ${
+                        c.attemptStatus === 'SUBMITTED' || c.attemptStatus === 'AUTO_SUBMITTED'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
+                          : 'bg-blue-50 text-blue-700 border-blue-100'
+                      }`}>
+                        {c.attemptStatus.replace('_', ' ')}
+                      </span>
+                    )}
                   </div>
 
                   {/* Metrics Row */}
@@ -188,8 +216,17 @@ export default function ProctoringLogsPage() {
                     </div>
                     <div>
                       <span className="block text-3xs text-neutral-400 font-semibold uppercase">Face Match</span>
-                      <span className={`text-xs font-extrabold ${c.faceMatchStatus === 'FAILED' ? 'text-red-600' : 'text-brand-green'}`}>
+                      <span className={`text-xs font-extrabold ${
+                        c.faceMatchStatus === 'FAILED'
+                          ? 'text-red-600'
+                          : c.faceMatchStatus === 'WARNING'
+                            ? 'text-amber-600'
+                            : 'text-brand-green'
+                      }`}>
                         {c.faceMatchStatus}
+                        {typeof c.identityVerification?.similarityScore === 'number'
+                          ? ` (${c.identityVerification.similarityScore.toFixed(0)}%)`
+                          : ''}
                       </span>
                     </div>
                     <div>

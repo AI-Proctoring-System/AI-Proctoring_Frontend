@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 
 interface SystemCheckProps {
-  onComplete: () => void;
+  onComplete: (selectedCameraId?: string) => void;
 }
 
 export default function SystemCheck({ onComplete }: SystemCheckProps) {
@@ -168,8 +168,9 @@ export default function SystemCheck({ onComplete }: SystemCheckProps) {
   }, [selectedCamera, selectedMic, permissionsGranted, stopMedia, setupAudioAnalyzer]);
 
   const handleProceed = () => {
+    const camId = selectedCamera;
     stopMedia();
-    onComplete();
+    onComplete(camId || undefined);
   };
 
   if (isInitializing) {
