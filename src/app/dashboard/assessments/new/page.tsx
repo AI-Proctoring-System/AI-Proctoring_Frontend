@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { apiRequest } from '../../../../utils/api';
 import { useToast } from '../../../../context/ToastContext';
-import { TIME_SLOTS, getTimeLabel } from '../../../../utils/time';
 
 interface MCQQuestion {
   type: 'MCQ' | 'CODING' | 'SIMPLE';
@@ -663,21 +662,15 @@ export default function NewAssessmentPage() {
                     <label htmlFor="start" className="block text-xs font-semibold text-neutral-600 mb-1.5">
                       Start Window <span className="text-red-500">*</span>
                     </label>
-                    <select
+                    <input
                       id="start"
+                      type="time"
+                      step="60"
+                      required
                       value={startTime}
                       onChange={(e) => setStartTime(e.target.value)}
                       className="block w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3.5 py-2 text-xs font-semibold text-neutral-900 focus:border-brand-green focus:bg-white focus:ring-1 focus:ring-brand-green focus:outline-none transition-all cursor-pointer"
-                    >
-                      {TIME_SLOTS.map((slot) => (
-                        <option key={`start-${slot.value}`} value={slot.value}>
-                          {slot.label}
-                        </option>
-                      ))}
-                      {!TIME_SLOTS.some(s => s.value === startTime) && (
-                        <option value={startTime}>{getTimeLabel(startTime)}</option>
-                      )}
-                    </select>
+                    />
                   </div>
 
                   {/* End Time */}
@@ -685,21 +678,15 @@ export default function NewAssessmentPage() {
                     <label htmlFor="end" className="block text-xs font-semibold text-neutral-600 mb-1.5">
                       End Window <span className="text-red-500">*</span>
                     </label>
-                    <select
+                    <input
                       id="end"
+                      type="time"
+                      step="60"
+                      required
                       value={endTime}
                       onChange={(e) => setEndTime(e.target.value)}
                       className="block w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3.5 py-2 text-xs font-semibold text-neutral-900 focus:border-brand-green focus:bg-white focus:ring-1 focus:ring-brand-green focus:outline-none transition-all cursor-pointer"
-                    >
-                      {TIME_SLOTS.map((slot) => (
-                        <option key={`end-${slot.value}`} value={slot.value}>
-                          {slot.label}
-                        </option>
-                      ))}
-                      {!TIME_SLOTS.some(s => s.value === endTime) && (
-                        <option value={endTime}>{getTimeLabel(endTime)}</option>
-                      )}
-                    </select>
+                    />
                   </div>
                 </div>
               </div>
