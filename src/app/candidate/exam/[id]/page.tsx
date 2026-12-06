@@ -574,13 +574,13 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
           similarityScore: identityResult?.similarityScore ?? null,
         });
 
-        // First check after 4s, then every 12s during the exam
+        // First check after 3s, then every 5s during the exam (matches YOLO 2-frame temporal smoothing)
         initialTimeout = setTimeout(() => {
           void captureAndMonitor();
-        }, 4000);
+        }, 3000);
         monitorInterval = setInterval(() => {
           void captureAndMonitor();
-        }, 12000);
+        }, 5000);
       } catch (err) {
         console.error('Failed to open live exam webcam:', err);
         setMonitorState({
@@ -611,13 +611,10 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
       if (now - lastTabSwitchAtRef.current < 1500) return; // debounce blur + visibilitychange pair
       lastTabSwitchAtRef.current = now;
 
-      setTabSwitches((prev) => {
-        const newCount = prev + 1;
-        toastWarning(
-          `Proctor Warning: Tab switch detected (${newCount}). This incident is flagged and logged.`
-        );
-        return newCount;
-      });
+      setTabSwitches((prev) => prev + 1);
+      toastWarning(
+        'Proctor Warning: Tab switch detected. This incident is flagged and logged.'
+      );
 
       void apiRequest(`telemetry/${attemptId}/browser`, {
         method: 'POST',

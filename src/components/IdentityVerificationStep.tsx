@@ -301,7 +301,7 @@ export default function IdentityVerificationStep({
       try {
         setExtractionError(null);
         setUploadedFileName(file.name);
-        const optimizedDataUrl = await readAndOptimizeImageFile(file, 1280);
+        const optimizedDataUrl = await readAndOptimizeImageFile(file, 960);
         setUploadedIdDataUrl(optimizedDataUrl);
         // Immediately extract the portrait face for fastest possible UX
         await extractFromUploadedImage(optimizedDataUrl);
@@ -341,12 +341,12 @@ export default function IdentityVerificationStep({
     setStatusMessage('Capturing live biometric frames for liveness analysis...');
 
     try {
-      // Capture 3 sequential frames ~350ms apart for anti-replay micro-motion liveness
-      const frame1 = captureFrame(0.92, 960);
-      await new Promise((r) => setTimeout(r, 350));
-      const frame2 = captureFrame(0.92, 960);
-      await new Promise((r) => setTimeout(r, 350));
-      const frame3 = captureFrame(0.92, 960);
+      // Capture 3 sequential frames ~150ms apart for anti-replay micro-motion liveness
+      const frame1 = captureFrame(0.88, 640);
+      await new Promise((r) => setTimeout(r, 150));
+      const frame2 = captureFrame(0.88, 640);
+      await new Promise((r) => setTimeout(r, 150));
+      const frame3 = captureFrame(0.88, 640);
 
       const primaryFrame = frame2 || frame1 || frame3;
       if (!primaryFrame) {
