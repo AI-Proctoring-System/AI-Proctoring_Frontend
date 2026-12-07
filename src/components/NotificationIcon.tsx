@@ -25,7 +25,7 @@ export default function NotificationIcon() {
           setUnreadCount(unread);
         }
       } catch (err) {
-        console.error('Failed to load notifications indicator:', err);
+        console.warn('Failed to load notifications indicator:', err instanceof Error ? err.message : err);
       }
     }
 

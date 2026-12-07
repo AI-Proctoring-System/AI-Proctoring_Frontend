@@ -1,4 +1,4 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 export interface DecodedToken {
   sub: string;
@@ -21,6 +21,18 @@ export function decodeToken(token: string): DecodedToken | null {
   } catch (error) {
     console.error('Error decoding token:', error);
     return null;
+  }
+}
+
+export class ApiError extends Error {
+  status: number;
+  endpoint: string;
+
+  constructor(message: string, status: number, endpoint: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.endpoint = endpoint;
   }
 }
 
@@ -49,8 +61,12 @@ export async function apiRequest<T = unknown>(
   const data = await response.json().catch(() => null);
 
   if (!response.ok) {
-    const errorMessage = data?.message || data?.error || 'An error occurred';
-    throw new Error(Array.isArray(errorMessage) ? errorMessage.join(', ') : errorMessage);
+    const rawMessage =
+      data?.message ||
+      data?.error ||
+      `Request failed (${response.status} ${response.statusText}) for ${endpoint}`;
+    const errorMessage = Array.isArray(rawMessage) ? rawMessage.join(', ') : String(rawMessage);
+    throw new ApiError(errorMessage, response.status, endpoint);
   }
 
   // The backend uses a ResponseInterceptor which wraps responses in { success: true, data: ... }

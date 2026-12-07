@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
-import { decodeToken, DecodedToken, apiRequest } from '../utils/api';
+import { decodeToken, DecodedToken, apiRequest, ApiError } from '../utils/api';
 
 interface AuthContextType {
   user: DecodedToken | null;
@@ -29,7 +29,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
       }
     } catch (err) {
-      console.error('Error loading full user profile:', err);
+      if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+        localStorage.removeItem('proctor_token');
+        setUser(null);
+      } else {
+        console.warn('Error loading full user profile:', err instanceof Error ? err.message : err);
+      }
     }
   }, []);
 
