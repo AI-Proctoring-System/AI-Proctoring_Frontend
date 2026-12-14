@@ -49,7 +49,7 @@ export default function NewAssessmentPage() {
   const [personDetectionEnabled, setPersonDetectionEnabled] = useState(true);
   const [objectDetectionEnabled, setObjectDetectionEnabled] = useState(true);
   const [headGazeMonitoringEnabled, setHeadGazeMonitoringEnabled] = useState(true);
-  const [voiceMonitoringEnabled, setVoiceMonitoringEnabled] = useState(false);
+  const [voiceMonitoringEnabled, setVoiceMonitoringEnabled] = useState(true);
   const [fullscreenMonitoringEnabled, setFullscreenMonitoringEnabled] = useState(true);
   const [maxTabSwitches, setMaxTabSwitches] = useState(5);
 

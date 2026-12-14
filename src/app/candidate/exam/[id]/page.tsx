@@ -76,6 +76,18 @@ interface MonitorResponse {
   faceCount: number;
   identityVerified: boolean;
   similarityScore: number | null;
+  gaze?: {
+    faceDetected: boolean;
+    gazeDirection: string;
+    stableGaze: string;
+    hPos: number;
+    vPos: number;
+    gazeConfidence?: number | null;
+    gazeCounts?: Record<string, number> | null;
+    headDirection: string;
+    headPose?: { yaw: number; pitch: number; roll: number; deviated?: boolean } | null;
+    warningMessage?: string | null;
+  } | null;
   violations: Array<{
     id: string;
     eventType: string;
@@ -129,6 +141,34 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
     message: 'Initializing live AI monitor...',
     similarityScore: null,
   });
+  const [audioMonitorState, setAudioMonitorState] = useState<{
+    status: 'IDLE' | 'LISTENING' | 'ALERT' | 'MUTED';
+    message: string;
+  }>({
+    status: 'IDLE',
+    message: 'Initializing YAMNet audio...',
+  });
+  const [gazeState, setGazeState] = useState<{
+    gazeDirection: string;
+    headDirection: string;
+    warning: string | null;
+    hPos: number;
+    vPos: number;
+  }>({
+    gazeDirection: 'Center',
+    headDirection: 'Center',
+    warning: null,
+    hPos: 0.5,
+    vPos: 0.5,
+  });
+  const [screenLockModal, setScreenLockModal] = useState<{
+    open: boolean;
+    reason: string;
+  }>({
+    open: false,
+    reason: '',
+  });
+  const [isFullscreenActive, setIsFullscreenActive] = useState(false);
   const [timeLeft, setTimeLeft] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submissionResult, setSubmissionResult] = useState<AttemptSummary | null>(null);
@@ -341,8 +381,41 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
     }, 300);
   };
 
+  // Fullscreen helpers for locked exam mode
+  const enterExamFullscreen = useCallback(async () => {
+    try {
+      if (typeof document !== 'undefined' && !document.fullscreenElement) {
+        const el = document.documentElement as HTMLElement & {
+          webkitRequestFullscreen?: () => Promise<void>;
+        };
+        if (el.requestFullscreen) {
+          await el.requestFullscreen();
+        } else if (el.webkitRequestFullscreen) {
+          await el.webkitRequestFullscreen();
+        }
+      }
+      setIsFullscreenActive(true);
+    } catch {
+      // Browser may require direct click if called asynchronously
+    }
+  }, []);
+
+  const exitExamFullscreen = useCallback(async () => {
+    try {
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore exit errors
+    } finally {
+      setIsFullscreenActive(false);
+    }
+  }, []);
+
   // Official launch function that transitions attempt to IN_PROGRESS & loads questions
   const handleLaunchAssessment = async () => {
+    // Enter locked fullscreen directly inside the user click gesture
+    void enterExamFullscreen();
     try {
       setLoading(true);
       stopMediaStream(roomStreamRef);
@@ -431,11 +504,12 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
     }
   }, [attemptId, buildAnswersPayload]);
 
-  // Final exam submission: save answers -> submit attempt -> teardown camera -> Step 5
+  // Final exam submission: save answers -> submit attempt -> teardown camera -> unlock fullscreen -> Step 5
   const handleSubmitExam = useCallback(async () => {
     if (hasSubmittedRef.current || isSubmitting) return;
     hasSubmittedRef.current = true;
     setIsSubmitting(true);
+    setScreenLockModal({ open: false, reason: '' });
 
     try {
       stopMediaStream(examStreamRef);
@@ -448,6 +522,7 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
         setSubmissionResult(submitted);
       }
 
+      await exitExamFullscreen();
       setStep(5);
       toastSuccess('Examination submitted successfully. Proctoring logs have been saved.');
     } catch (err) {
@@ -456,7 +531,7 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
     } finally {
       setIsSubmitting(false);
     }
-  }, [attemptId, isSubmitting, saveCurrentAnswers, stopMediaStream, toastError, toastSuccess]);
+  }, [attemptId, exitExamFullscreen, isSubmitting, saveCurrentAnswers, stopMediaStream, toastError, toastSuccess]);
 
   // Periodic answer autosave every 20 seconds during Step 4
   useEffect(() => {
@@ -506,6 +581,20 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
 
         if (cancelled) return;
 
+        // Update MediaPipe Eyeball Gaze & Head/Neck Pose state
+        if (res.gaze) {
+          setGazeState({
+            gazeDirection: res.gaze.gazeDirection || 'Center',
+            headDirection: res.gaze.headDirection || 'Center',
+            warning: res.gaze.warningMessage || null,
+            hPos: res.gaze.hPos ?? 0.5,
+            vPos: res.gaze.vPos ?? 0.5,
+          });
+          if (res.gaze.warningMessage) {
+            toastWarning(`Keep your eyes on the screen! ${res.gaze.warningMessage}`);
+          }
+        }
+
         if (res.violations && res.violations.length > 0) {
           setAiAlertsCount((prev) => prev + res.violations.length);
           const primary = res.violations[0];
@@ -514,7 +603,9 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
             message: primary.eventType.replace(/_/g, ' '),
             similarityScore: res.similarityScore,
           });
-          toastWarning(`AI Proctor Alert: ${primary.description}`);
+          if (!res.gaze?.warningMessage || (primary.eventType !== 'EYE_GAZE_DEVIATION' && primary.eventType !== 'HEAD_NECK_MOVEMENT')) {
+            toastWarning(`AI Proctor Alert: ${primary.description}`);
+          }
         } else {
           setMonitorState({
             status: 'OK',
@@ -574,13 +665,13 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
           similarityScore: identityResult?.similarityScore ?? null,
         });
 
-        // First check after 3s, then every 5s during the exam (matches YOLO 2-frame temporal smoothing)
+        // First check after 2.5s, then every 3.5s during the exam for responsive MediaPipe gaze/neck + YOLO + Face checks
         initialTimeout = setTimeout(() => {
           void captureAndMonitor();
-        }, 3000);
+        }, 2500);
         monitorInterval = setInterval(() => {
           void captureAndMonitor();
-        }, 5000);
+        }, 3500);
       } catch (err) {
         console.error('Failed to open live exam webcam:', err);
         setMonitorState({
@@ -602,55 +693,342 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
     };
   }, [step, attemptId, selectedCameraId, identityResult?.similarityScore, stopMediaStream, toastError, toastWarning]);
 
-  // Active Browser Telemetry: Tab Switch & Copy/Paste detection persisted to backend
+  // Real-time YAMNet Audio Monitoring during Step 4 (Live Exam)
   useEffect(() => {
     if (step !== 4 || !attemptId) return;
 
-    const recordTabSwitch = () => {
-      const now = Date.now();
-      if (now - lastTabSwitchAtRef.current < 1500) return; // debounce blur + visibilitychange pair
-      lastTabSwitchAtRef.current = now;
+    let cancelled = false;
+    let audioStream: MediaStream | null = null;
+    let audioCtx: AudioContext | null = null;
+    let processor: ScriptProcessorNode | null = null;
+    let audioInterval: ReturnType<typeof setInterval> | null = null;
+    let isAnalyzingAudio = false;
+    let pcmChunks: Float32Array[] = [];
+    let totalBufferedSamples = 0;
 
-      setTabSwitches((prev) => prev + 1);
-      toastWarning(
-        'Proctor Warning: Tab switch detected. This incident is flagged and logged.'
-      );
+    const TARGET_SR = 16000;
+    const CHUNK_SECONDS = 1.5;
 
+    const downsampleTo16k = (input: Float32Array, inputSr: number): number[] => {
+      if (inputSr === TARGET_SR) {
+        return Array.from(input, (v) => Math.round(v * 10000) / 10000);
+      }
+      const ratio = inputSr / TARGET_SR;
+      const outLength = Math.floor(input.length / ratio);
+      const result = new Array<number>(outLength);
+      for (let i = 0; i < outLength; i++) {
+        const pos = i * ratio;
+        const idx = Math.floor(pos);
+        const frac = pos - idx;
+        const s0 = input[idx] ?? 0;
+        const s1 = input[Math.min(idx + 1, input.length - 1)] ?? s0;
+        result[i] = Math.round((s0 + (s1 - s0) * frac) * 10000) / 10000;
+      }
+      return result;
+    };
+
+    const analyzeLatestAudioChunk = async () => {
+      if (cancelled || hasSubmittedRef.current || isAnalyzingAudio || !audioCtx) return;
+      const inputSr = audioCtx.sampleRate || 48000;
+      const neededSamples = Math.floor(inputSr * CHUNK_SECONDS);
+      if (totalBufferedSamples < Math.floor(inputSr * 0.9)) return;
+
+      // Concatenate buffered chunks and take the most recent CHUNK_SECONDS window
+      const merged = new Float32Array(totalBufferedSamples);
+      let offset = 0;
+      for (const c of pcmChunks) {
+        merged.set(c, offset);
+        offset += c.length;
+      }
+      pcmChunks = [];
+      totalBufferedSamples = 0;
+
+      const slice = merged.length > neededSamples
+        ? merged.subarray(merged.length - neededSamples)
+        : merged;
+
+      // Skip pure digital silence before hitting network
+      let sumSq = 0;
+      for (let i = 0; i < slice.length; i++) {
+        sumSq += slice[i] * slice[i];
+      }
+      const rms = Math.sqrt(sumSq / slice.length);
+      if (rms < 0.004) {
+        if (!cancelled) {
+          setAudioMonitorState({
+            status: 'LISTENING',
+            message: 'YAMNet Audio Active (Quiet)',
+          });
+        }
+        return;
+      }
+
+      isAnalyzingAudio = true;
+      try {
+        const audioSamples = downsampleTo16k(slice, inputSr);
+        const res = await apiRequest<{
+          status: string;
+          flagged: boolean;
+          isSuspicious: boolean;
+          detectedClass?: string | null;
+          confidence?: number;
+          confidencePct?: number;
+          category?: string;
+          eventType?: string;
+          description?: string;
+        }>(`telemetry/${attemptId}/audio`, {
+          method: 'POST',
+          body: JSON.stringify({
+            audioSamples,
+            sampleRate: TARGET_SR,
+          }),
+        });
+
+        if (cancelled) return;
+
+        if (res?.flagged && res.detectedClass) {
+          const pct = res.confidencePct ?? Math.round((res.confidence ?? 0) * 100);
+          setAiAlertsCount((prev) => prev + 1);
+          setAudioMonitorState({
+            status: 'ALERT',
+            message: `Audio Alert: ${res.detectedClass} (${pct}%)`,
+          });
+          toastWarning(
+            `YAMNet Audio Alert: ${res.detectedClass} detected (${pct}% confidence).`
+          );
+        } else {
+          setAudioMonitorState({
+            status: 'LISTENING',
+            message: 'YAMNet Audio Active (Normal)',
+          });
+        }
+      } catch (err) {
+        console.warn('YAMNet audio chunk skipped:', err);
+      } finally {
+        isAnalyzingAudio = false;
+      }
+    };
+
+    async function startExamAudio() {
+      try {
+        audioStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: false,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+
+        if (cancelled) {
+          audioStream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        audioCtx = new AudioCtx();
+        const source = audioCtx.createMediaStreamSource(audioStream);
+        processor = audioCtx.createScriptProcessor(4096, 1, 1);
+
+        // Route through zero-gain node so candidate hears no microphone feedback
+        const silentGain = audioCtx.createGain();
+        silentGain.gain.value = 0;
+
+        processor.onaudioprocess = (event) => {
+          if (cancelled) return;
+          const channelData = event.inputBuffer.getChannelData(0);
+          const copy = new Float32Array(channelData.length);
+          copy.set(channelData);
+          pcmChunks.push(copy);
+          totalBufferedSamples += copy.length;
+
+          // Cap rolling buffer at ~3 seconds to keep memory bounded
+          const maxSamples = Math.floor((audioCtx?.sampleRate || 48000) * 3);
+          while (totalBufferedSamples > maxSamples && pcmChunks.length > 1) {
+            const removed = pcmChunks.shift();
+            if (removed) totalBufferedSamples -= removed.length;
+          }
+        };
+
+        source.connect(processor);
+        processor.connect(silentGain);
+        silentGain.connect(audioCtx.destination);
+
+        setAudioMonitorState({
+          status: 'LISTENING',
+          message: 'YAMNet Audio Active',
+        });
+
+        // Analyze a 1.5s audio window every 2.5s
+        audioInterval = setInterval(() => {
+          void analyzeLatestAudioChunk();
+        }, 2500);
+      } catch (err) {
+        console.warn('Microphone access unavailable for YAMNet audio monitoring:', err);
+        if (!cancelled) {
+          setAudioMonitorState({
+            status: 'MUTED',
+            message: 'Microphone Unavailable',
+          });
+        }
+      }
+    }
+
+    void startExamAudio();
+
+    return () => {
+      cancelled = true;
+      if (audioInterval) clearInterval(audioInterval);
+      if (processor) {
+        processor.disconnect();
+        processor.onaudioprocess = null;
+      }
+      if (audioCtx) {
+        void audioCtx.close().catch(() => undefined);
+      }
+      if (audioStream) {
+        audioStream.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, [step, attemptId, toastWarning]);
+
+  // Strict Exam Screen Lockdown: Fullscreen lock, prevent tab switching / exit until exam is finished
+  useEffect(() => {
+    if (step !== 4 || !attemptId) return;
+
+    // Push a guard history state so pressing browser Back cannot leave the test
+    window.history.pushState({ examLocked: true }, '', window.location.href);
+
+    const logBrowserViolation = (eventType: string, severity: 'MEDIUM' | 'HIGH' | 'CRITICAL', description: string) => {
       void apiRequest(`telemetry/${attemptId}/browser`, {
         method: 'POST',
-        body: JSON.stringify({
-          eventType: 'TAB_SWITCH',
-          severity: 'HIGH',
-          description: 'Candidate switched browser tab or minimized the exam window.',
-        }),
-      }).catch((err) => console.warn('Failed to log TAB_SWITCH:', err));
+        body: JSON.stringify({ eventType, severity, description }),
+      }).catch((err) => console.warn(`Failed to log ${eventType}:`, err));
     };
 
-    const handleBlur = () => recordTabSwitch();
-    const handleVisibilityChange = () => {
-      if (document.hidden) recordTabSwitch();
+    const triggerScreenLockWarning = (reason: string, eventType: string, description: string) => {
+      if (hasSubmittedRef.current) return;
+      const now = Date.now();
+      setScreenLockModal({ open: true, reason });
+      if (now - lastTabSwitchAtRef.current < 1500) return;
+      lastTabSwitchAtRef.current = now;
+      setTabSwitches((prev) => prev + 1);
+      toastWarning(reason);
+      logBrowserViolation(eventType, 'HIGH', description);
     };
+
+    const handleFullscreenChange = () => {
+      if (hasSubmittedRef.current) return;
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreenActive(active);
+      if (!active) {
+        triggerScreenLockWarning(
+          'You cannot exit fullscreen or leave before finishing your test. Return to Fullscreen to continue, or finish your test.',
+          'FULLSCREEN_EXIT',
+          'Candidate attempted to exit locked fullscreen mode before finishing the exam.'
+        );
+      }
+    };
+
+    const handleBlur = () => {
+      if (hasSubmittedRef.current) return;
+      triggerScreenLockWarning(
+        'Tab switching and leaving the exam window are not allowed! You cannot leave before finishing your test.',
+        'TAB_SWITCH',
+        'Candidate attempted to switch tabs or leave the locked exam window.'
+      );
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden && !hasSubmittedRef.current) {
+        triggerScreenLockWarning(
+          'Tab switching is strictly blocked! You cannot exit or switch tabs before finishing your test.',
+          'TAB_SWITCH',
+          'Candidate attempted to switch browser tabs during locked exam mode.'
+        );
+      }
+    };
+
+    const handlePopState = () => {
+      if (hasSubmittedRef.current) return;
+      window.history.pushState({ examLocked: true }, '', window.location.href);
+      setScreenLockModal({
+        open: true,
+        reason: 'Navigation is locked during the assessment. You cannot exit before finishing your test.',
+      });
+      toastWarning('You cannot go back or exit before finishing your test.');
+    };
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (hasSubmittedRef.current) return;
+      e.preventDefault();
+      e.returnValue = 'You cannot exit before finishing your test.';
+      return e.returnValue;
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (hasSubmittedRef.current) return;
+      const key = e.key.toLowerCase();
+      const blockedCombo =
+        e.key === 'F12' ||
+        e.key === 'F5' ||
+        e.key === 'F11' ||
+        e.key === 'Escape' ||
+        (e.ctrlKey && ['t', 'w', 'n', 'r', 'l', 'u', 'tab'].includes(key)) ||
+        (e.ctrlKey && e.shiftKey && ['i', 'j', 'c', 't', 'n'].includes(key)) ||
+        (e.altKey && ['tab', 'f4', 'arrowleft', 'arrowright'].includes(key));
+
+      if (blockedCombo) {
+        e.preventDefault();
+        e.stopPropagation();
+        toastWarning('Screen is locked! Shortcuts, tab switching, and exiting are disabled until you finish your test.');
+        if (e.key === 'Escape') {
+          setScreenLockModal({
+            open: true,
+            reason: 'You cannot exit before finishing your test. Click "Complete & Submit Exam" when you are ready to exit.',
+          });
+        }
+      }
+    };
+
+    const handleContextMenu = (e: MouseEvent) => {
+      if (hasSubmittedRef.current) return;
+      e.preventDefault();
+      toastWarning('Right-click is disabled while the exam screen is locked.');
+    };
+
     const handleCopyPaste = (e: ClipboardEvent) => {
       if (!assessment?.copyPasteMonitoringEnabled) return;
-      toastWarning(`Proctor Warning: ${e.type.toUpperCase()} action detected and logged.`);
-      void apiRequest(`telemetry/${attemptId}/browser`, {
-        method: 'POST',
-        body: JSON.stringify({
-          eventType: 'COPY_PASTE_ATTEMPT',
-          severity: 'MEDIUM',
-          description: `Candidate triggered clipboard ${e.type} during the exam.`,
-        }),
-      }).catch((err) => console.warn('Failed to log COPY_PASTE:', err));
+      e.preventDefault();
+      toastWarning(`Proctor Warning: ${e.type.toUpperCase()} is blocked and logged.`);
+      logBrowserViolation(
+        'COPY_PASTE_ATTEMPT',
+        'MEDIUM',
+        `Candidate triggered clipboard ${e.type} during the exam.`
+      );
     };
 
+    setIsFullscreenActive(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
     window.addEventListener('blur', handleBlur);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('keydown', handleKeyDown, true);
+    document.addEventListener('contextmenu', handleContextMenu);
     document.addEventListener('copy', handleCopyPaste);
     document.addEventListener('paste', handleCopyPaste);
 
     return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
       window.removeEventListener('blur', handleBlur);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      document.removeEventListener('contextmenu', handleContextMenu);
       document.removeEventListener('copy', handleCopyPaste);
       document.removeEventListener('paste', handleCopyPaste);
     };
@@ -953,15 +1331,85 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
         {step === 4 && (
           <div className="w-full grid grid-cols-1 md:grid-cols-4 gap-6 items-start">
 
+            {/* Blocking Fullscreen / Anti-Exit Lockdown Modal */}
+            {screenLockModal.open && (
+              <div className="fixed inset-0 z-[9999] bg-neutral-950/95 backdrop-blur-md flex items-center justify-center p-4">
+                <div className="max-w-md w-full rounded-2xl bg-white border-2 border-red-200 shadow-2xl p-7 text-center space-y-5">
+                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-red-100 text-red-600">
+                    <svg className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="2"
+                        d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
+                      />
+                    </svg>
+                  </div>
+                  <div className="space-y-2">
+                    <span className="inline-block rounded-full bg-red-50 border border-red-200 px-3 py-0.5 text-[11px] font-extrabold text-red-700 uppercase tracking-wider">
+                      Exam Screen Locked
+                    </span>
+                    <h3 className="text-xl font-extrabold text-neutral-900">
+                      You Cannot Exit Before Finishing Your Test
+                    </h3>
+                    <p className="text-xs text-neutral-600 leading-relaxed">
+                      {screenLockModal.reason ||
+                        'Tab switching and exiting fullscreen are blocked while your assessment is active. Return to fullscreen to continue, or click Finish & Submit Test to exit.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-col gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void enterExamFullscreen();
+                        setScreenLockModal({ open: false, reason: '' });
+                      }}
+                      className="w-full rounded-xl bg-brand-green py-3 px-4 text-sm font-bold text-white hover:bg-brand-green-hover transition-colors cursor-pointer"
+                    >
+                      Return to Fullscreen &amp; Resume Exam
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => {
+                        void handleSubmitExam();
+                      }}
+                      className="w-full rounded-xl border border-red-200 bg-red-50 py-2.5 px-4 text-xs font-bold text-red-700 hover:bg-red-100 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {isSubmitting ? 'Submitting Test...' : 'Finish & Submit Test to Exit'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Questions Pane */}
             <div className="md:col-span-3 bg-white rounded-2xl border border-neutral-100 p-8 shadow-xs space-y-8">
+              {/* Live MediaPipe Eyeball / Neck Warning Banner */}
+              {gazeState.warning && (
+                <div className="rounded-xl border-2 border-red-300 bg-red-50 px-4 py-3 flex items-center gap-3 animate-pulse">
+                  <svg className="h-5 w-5 text-red-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                  </svg>
+                  <div className="text-xs font-bold text-red-800">
+                    <span className="uppercase tracking-wider mr-1.5">Proctor Warning:</span>
+                    Keep your eyes on the screen and don&apos;t move! ({gazeState.warning})
+                  </div>
+                </div>
+              )}
+
               <div className="border-b border-neutral-50 pb-4 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <span className="text-xs font-semibold text-brand-green bg-brand-green-light px-2.5 py-0.5 rounded-full">
-                    AI Proctored Exam Mode
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-brand-green bg-brand-green-light px-2.5 py-0.5 rounded-full">
+                      AI Proctored Exam Mode
+                    </span>
+                    <span className="text-[11px] font-bold text-neutral-700 bg-neutral-100 border border-neutral-200 px-2.5 py-0.5 rounded-full">
+                      {isFullscreenActive ? 'Screen Locked (Fullscreen)' : 'Lock Screen Active'}
+                    </span>
+                  </div>
                   <p className="text-xs text-neutral-400 mt-2">
-                    Continuous facial identity verification and browser focus monitoring are active.
+                    Continuous Face Verification, MediaPipe Eye/Neck Tracking, YAMNet Audio Monitoring, and Screen Lock are active.
                   </p>
                 </div>
                 <span className="text-2xs font-semibold text-neutral-400">
@@ -1087,6 +1535,46 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
                 {monitorState.status === 'CHECKING'
                   ? 'Running AI Face Check...'
                   : monitorState.message}
+              </div>
+
+              {/* Real-time YAMNet Audio Monitoring Status Badge */}
+              <div
+                className={`rounded-xl p-2 border text-center text-[11px] font-bold flex items-center justify-center gap-1.5 ${
+                  audioMonitorState.status === 'ALERT'
+                    ? 'bg-red-50 border-red-200 text-red-700'
+                    : audioMonitorState.status === 'MUTED'
+                      ? 'bg-amber-50 border-amber-200 text-amber-700'
+                      : 'bg-emerald-50/70 border-emerald-100 text-emerald-700'
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    audioMonitorState.status === 'ALERT'
+                      ? 'bg-red-500 animate-ping'
+                      : audioMonitorState.status === 'MUTED'
+                        ? 'bg-amber-500'
+                        : 'bg-emerald-500 animate-pulse'
+                  }`}
+                />
+                <span className="truncate">{audioMonitorState.message}</span>
+              </div>
+
+              {/* Real-time MediaPipe Eyeball Gaze & Head/Neck Status Badge */}
+              <div
+                className={`rounded-xl p-2.5 border text-[11px] font-bold space-y-1 ${
+                  gazeState.gazeDirection !== 'Center' || gazeState.headDirection !== 'Center'
+                    ? 'bg-red-50 border-red-200 text-red-700'
+                    : 'bg-emerald-50/70 border-emerald-100 text-emerald-700'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] uppercase opacity-75">Eyes:</span>
+                  <span className="truncate">{gazeState.gazeDirection}</span>
+                </div>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] uppercase opacity-75">Head/Neck:</span>
+                  <span className="truncate">{gazeState.headDirection}</span>
+                </div>
               </div>
 
               {identityResult?.extractedIdFaceUrl && (
