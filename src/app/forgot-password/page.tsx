@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useToast } from '../../context/ToastContext';
@@ -11,27 +11,19 @@ function ForgotPasswordContent() {
   const searchParams = useSearchParams();
   const { success: toastSuccess, error: toastError } = useToast();
 
-  const [step, setStep] = useState<'request' | 'reset' | 'done'>('request');
-  const [email, setEmail] = useState('');
-  const [code, setCode] = useState('');
+  const initialEmail = searchParams.get('email') || '';
+  const initialCode = searchParams.get('code') || '';
+
+  const [step, setStep] = useState<'request' | 'reset' | 'done'>(
+    initialEmail && initialCode ? 'reset' : 'request'
+  );
+  const [email, setEmail] = useState(initialEmail);
+  const [code, setCode] = useState(initialCode);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-
-  // Auto-populate if user opened the direct reset link from their email
-  useEffect(() => {
-    const emailParam = searchParams.get('email');
-    const codeParam = searchParams.get('code');
-    if (emailParam) {
-      setEmail(emailParam);
-    }
-    if (emailParam && codeParam) {
-      setCode(codeParam);
-      setStep('reset');
-    }
-  }, [searchParams]);
 
   const handleRequestCode = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -1010,7 +1010,9 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
       );
     };
 
-    setIsFullscreenActive(Boolean(document.fullscreenElement));
+    const syncFullscreenRaf = window.requestAnimationFrame(() => {
+      setIsFullscreenActive(Boolean(document.fullscreenElement));
+    });
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     window.addEventListener('blur', handleBlur);
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -1022,6 +1024,7 @@ export default function ExamPage({ params }: { params: Promise<{ id: string }> }
     document.addEventListener('paste', handleCopyPaste);
 
     return () => {
+      window.cancelAnimationFrame(syncFullscreenRaf);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
       window.removeEventListener('blur', handleBlur);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
